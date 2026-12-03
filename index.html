@@ -611,23 +611,36 @@ function saveOfflineBillCustomer(draft,p,pin,billGroupId){
 function syncPendingOfflineRecords(){
   if(loggedRole!=='owner'||!auth.currentUser||!navigator.onLine)return Promise.resolve([]);
   var pending=getData().filter(function(x){return x.syncStatus==='pending';});
-  return pending.reduce(function(chain,item){return chain.then(function(done){
+  if(!pending.length)return Promise.resolve([]);
+  var progress=document.getElementById('offlineSyncProgress');
+  if(!progress){
+    progress=document.createElement('div');progress.id='offlineSyncProgress';
+    progress.style.cssText='position:fixed;left:12px;right:12px;bottom:78px;z-index:2147483600;background:#570b27;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.25);font:600 14px Poppins,sans-serif;text-align:center';
+    document.body.appendChild(progress);
+  }
+  function showProgress(index){progress.innerHTML='सिंक हो रहा है... ('+index+'/'+pending.length+')<div style="height:4px;background:rgba(255,255,255,.25);border-radius:8px;margin-top:8px;overflow:hidden"><div style="height:100%;width:40%;background:#f4c56b;border-radius:8px;animation:goodluckSyncMove 1s ease-in-out infinite alternate"></div></div>';}
+  if(!document.getElementById('goodluckSyncAnimation')){
+    var style=document.createElement('style');style.id='goodluckSyncAnimation';style.textContent='@keyframes goodluckSyncMove{from{transform:translateX(0)}to{transform:translateX(150%)}}';document.head.appendChild(style);
+  }
+  showProgress(0);
+  return pending.reduce(function(chain,item,index){return chain.then(function(done){
+    showProgress(index+1);
     var phone=String(item.phone||'').replace(/\D/g,'').slice(-10);
     if(phone.length!==10)throw new Error('Offline order '+(item.orderNo||item.id)+' में मोबाइल नंबर सही नहीं है।');
     var customerRef=db.collection('customers').doc(phone);
-    // Resolve the authoritative PIN from cloud before attempting customer authentication.
     return customerRef.get().then(function(customerDoc){
       var cloudData=customerDoc.exists?customerDoc.data():{};
       var knownPin=String(cloudData.customerPin||'');
       if(/^\d{6}$/.test(knownPin))return knownPin;
       return customerRef.collection('measurements').get().then(function(snap){
         var records=[];snap.forEach(function(doc){var d=doc.data();if(d&&/^\d{6}$/.test(String(d.customerPin||'')))records.push(d);});
-        records.sort(function(a,b){return Number(b.id||0)-Number(a.id||0);});
-        if(records.length)return String(records[0].customerPin);\n        if(customerDoc.exists)throw new Error('ग्राहक '+phone+' का PIN Cloud में नहीं मिला। गलत PIN से Sync रोक दिया गया है; Order फोन में सुरक्षित है।');\n        return String(item.customerPin||'');
+        records.sort(function(x,y){return Number(y.id||0)-Number(x.id||0);});
+        if(records.length)return String(records[0].customerPin);
+        if(customerDoc.exists)throw new Error('ग्राहक '+phone+' का PIN Cloud में नहीं मिला। गलत PIN से Sync रोक दिया गया है; Order फोन में सुरक्षित है।');
+        return String(item.customerPin||'');
       });
     }).then(function(correctPin){
       if(!/^\d{6}$/.test(correctPin))throw new Error('ग्राहक '+phone+' का सही PIN नहीं मिला। Order फोन में Pending सुरक्षित है।');
-      // Replace any PIN typed offline with the known existing customer PIN.
       item.customerPin=correctPin;
       var email=phone+'@customer.goodlucktailor.in';
       return createOrVerifyCustomer(email,correctPin).then(function(uid){
@@ -642,7 +655,15 @@ function syncPendingOfflineRecords(){
           });
       });
     });
-  });},Promise.resolve([])).then(function(done){if(done.length)showMeasurements();return done;});
+  });},Promise.resolve([])).then(function(done){
+    progress.innerText='सिंक पूरा हुआ। '+done.length+' ऑर्डर Sync हो गए।';
+    setTimeout(function(){if(progress&&progress.parentNode)progress.parentNode.removeChild(progress);},3500);
+    if(done.length)showMeasurements();return done;
+  }).catch(function(err){
+    progress.innerText='सिंक पूरा नहीं हुआ: '+(err&&err.message?err.message:'कृपया फिर कोशिश करें।')+' Pending डेटा फोन में सुरक्षित है।';
+    setTimeout(function(){if(progress&&progress.parentNode)progress.parentNode.removeChild(progress);},7000);
+    throw err;
+  });
 }
 window.addEventListener('online',function(){
   if(loggedRole!=='owner')return;
