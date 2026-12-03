@@ -189,6 +189,41 @@ function backToLoginChoice(){
   hideForgotPanel();
 }
 var loginInProgress=false;
+function offlinePasswordHash(password,salt){
+  var bytes=Uint8Array.from(atob(salt),function(c){return c.charCodeAt(0);});
+  return crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']).then(function(key){
+    return crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes,iterations:150000,hash:'SHA-256'},key,256);
+  }).then(function(bits){
+    return btoa(String.fromCharCode.apply(null,new Uint8Array(bits)));
+  });
+}
+function saveOfflineMasterCredential(email,password){
+  if(!window.crypto||!crypto.subtle)return Promise.reject(new Error('इस Browser में सुरक्षित Offline Login उपलब्ध नहीं है।'));
+  var saltBytes=crypto.getRandomValues(new Uint8Array(16));
+  var salt=btoa(String.fromCharCode.apply(null,saltBytes));
+  return offlinePasswordHash(password,salt).then(function(hash){
+    localStorage.setItem('goodluckOwnerOfflineAuth',JSON.stringify({email:String(email).toLowerCase(),salt:salt,hash:hash,version:1}));
+  });
+}
+function verifyOfflineMasterCredential(email,password){
+  var raw=localStorage.getItem('goodluckOwnerOfflineAuth');
+  if(!raw)return Promise.resolve(false);
+  var saved;
+  try{saved=JSON.parse(raw);}catch(_){return Promise.resolve(false);}
+  if(!saved||saved.email!==String(email).toLowerCase()||!saved.salt||!saved.hash||!window.crypto||!crypto.subtle)return Promise.resolve(false);
+  return offlinePasswordHash(password,saved.salt).then(function(hash){return hash===saved.hash;});
+}
+function openOwnerDashboard(isOffline,email){
+  loggedRole='owner';loggedOwnerEmail=email||localStorage.getItem('goodluckOwnerOfflineSession')||'owner';
+  document.getElementById('dashboardTitle').innerHTML='<i class="fa-solid fa-scissors"></i> Tailor Master Dashboard'+(isOffline?' (Offline)':'');
+  document.getElementById('masterLoginPanel').style.display='none';document.getElementById('dashboard').style.display='block';
+  document.getElementById('changeTabBtn').style.display='none';document.getElementById('customerDesignsTabBtn').style.display='inline-flex';
+  document.querySelectorAll('#dashboard .tabs .tab').forEach(function(tab){tab.style.display='';});
+  document.getElementById('settingsTab').style.display='none';document.getElementById('ownerOnlyMeasurementForm').style.display='block';
+  document.getElementById('ownerCustomerSearchBox').style.display='block';document.getElementById('customerNameSelectWrap').style.display='none';
+  document.getElementById('sessionText').innerText=isOffline?'Offline Master session — local device only':'Tailor Master session active: '+loggedOwnerEmail;
+  showMeasurements();
+}
 function setLoginBusy(busy,role){
   var btn=document.querySelector('#'+(role==='owner'?'masterLoginPanel':'customerLoginPanel')+' .login-btn');
   if(!btn)return;
@@ -208,15 +243,19 @@ function doLogin(role){
   var p=document.getElementById(role==='owner'?'masterPassword':'customerLoginPin').value;
   var e=document.getElementById(role==='owner'?'masterLoginError':'customerLoginError');
   e.style.display='none';e.innerHTML='';
-  if(role==='owner'&&!navigator.onLine&&localStorage.getItem('goodluckOwnerOfflineSession')){
-    loggedRole='owner';loggedOwnerEmail=localStorage.getItem('goodluckOwnerOfflineSession');
-    document.getElementById('dashboardTitle').innerHTML='<i class="fa-solid fa-scissors"></i> Tailor Master Dashboard (Offline)';
-    document.getElementById('masterLoginPanel').style.display='none';document.getElementById('dashboard').style.display='block';
-    document.getElementById('changeTabBtn').style.display='none';document.getElementById('customerDesignsTabBtn').style.display='inline-flex';
-    document.querySelectorAll('#dashboard .tabs .tab').forEach(function(tab){tab.style.display='';});
-    document.getElementById('settingsTab').style.display='none';document.getElementById('ownerOnlyMeasurementForm').style.display='block';
-    document.getElementById('ownerCustomerSearchBox').style.display='block';document.getElementById('customerNameSelectWrap').style.display='none';
-    document.getElementById('sessionText').innerText='Offline Master session — local device only';showMeasurements();return;
+  if(role==='owner'&&!navigator.onLine){
+    var offlineEmail=document.getElementById('masterEmail').value.trim();
+    if(!offlineEmail||!p){e.innerHTML='Offline Login के लिए अपना Master Email और Password डालें।';e.style.display='block';return;}
+    loginInProgress=true;setLoginBusy(true,role);
+    verifyOfflineMasterCredential(offlineEmail,p).then(function(ok){
+      if(!ok)throw new Error('Email या Password गलत है, या इस डिवाइस पर Offline Login अभी सेट नहीं हुआ। पहले Internet से एक बार Master Login करें।');
+      openOwnerDashboard(true,offlineEmail);
+    }).catch(function(err){
+      e.innerHTML='Offline Master Login नहीं हुआ: '+safe(err.message);e.style.display='block';
+    }).then(function(){
+      loginInProgress=false;setLoginBusy(false,role);
+    });
+    return;
   }
   if(!window.firebase||!auth||!db){e.innerHTML='Login service अभी load नहीं हुई। पेज Refresh करके फिर कोशिश करें।';e.style.display='block';return;}
   var task;
@@ -225,18 +264,10 @@ function doLogin(role){
     if(!email||!p){e.innerHTML='Tailor Master Email और Password डालें।';e.style.display='block';return;}
     task=loginWithTimeout(auth.signInWithEmailAndPassword(email,p)).then(function(cred){
       loggedRole='owner';loggedOwnerEmail=cred.user.email;localStorage.setItem('goodluckOwnerOfflineSession',cred.user.email||'owner');
-      document.getElementById('dashboardTitle').innerHTML='<i class="fa-solid fa-scissors"></i> Tailor Master Dashboard';
-      document.getElementById('masterLoginPanel').style.display='none';
-      document.getElementById('dashboard').style.display='block';
-      document.getElementById('changeTabBtn').style.display='none';
-      document.getElementById('customerDesignsTabBtn').style.display='inline-flex';
-      document.querySelectorAll('#dashboard .tabs .tab').forEach(function(tab){tab.style.display='';});
-      document.getElementById('settingsTab').style.display='none';
-      document.getElementById('ownerOnlyMeasurementForm').style.display='block';
-      document.getElementById('ownerCustomerSearchBox').style.display='block';
-      document.getElementById('customerNameSelectWrap').style.display='none';
-      document.getElementById('sessionText').innerText='Tailor Master session active: '+loggedOwnerEmail;
-      syncPendingOfflineRecords().then(function(){loadCloudMeasurements();}).catch(function(err){console.warn('Offline sync pending; local records kept:',err);showErr('कुछ Offline Orders अभी Sync नहीं हुए। वे इस फोन में सुरक्षित हैं; Internet और Master Login के बाद फिर Sync होंगे।');});
+      return saveOfflineMasterCredential(cred.user.email||email,p).catch(function(err){console.warn('Offline Login setup could not be saved:',err);}).then(function(){
+        openOwnerDashboard(false,cred.user.email);
+        syncPendingOfflineRecords().then(function(){loadCloudMeasurements();}).catch(function(err){console.warn('Offline sync pending; local records kept:',err);showErr('कुछ Offline Orders अभी Sync नहीं हुए। वे इस फोन में सुरक्षित हैं; Internet और Master Login के बाद फिर Sync होंगे।');});
+      });
     });
   }else{
     var phone=document.getElementById('customerLoginPhone').value.replace(/\D/g,'').slice(-10);
