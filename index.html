@@ -437,7 +437,7 @@ function lookupCustomerPin(){
   var status=document.getElementById('customerPinLookupStatus');
   if(phone.length!==10){if(status)status.innerText='कृपया 10 अंकों का मोबाइल नंबर डालें।';return;}
   // First use a previously synced customer record stored on this device.
-  var local=getData().filter(function(x){return String(x.phone||'').replace(/\D/g,'').slice(-10)===phone&&/^\d{6}$/.test(String(x.customerPin||''))&&!x.syncStatus;});
+  var local=getData().filter(function(x){return String(x.phone||'').replace(/\D/g,'').slice(-10)===phone&&/^\d{6}$/.test(String(x.customerPin||''))&&x.syncStatus!=='pending';});
   local.sort(function(a,b){return Number(b.id||0)-Number(a.id||0);});
   if(local.length){
     pinBox.value=String(local[0].customerPin);
@@ -623,7 +623,7 @@ function syncPendingOfflineRecords(){
       return customerRef.collection('measurements').get().then(function(snap){
         var records=[];snap.forEach(function(doc){var d=doc.data();if(d&&/^\d{6}$/.test(String(d.customerPin||'')))records.push(d);});
         records.sort(function(a,b){return Number(b.id||0)-Number(a.id||0);});
-        return records.length?String(records[0].customerPin):String(item.customerPin||'');
+        if(records.length)return String(records[0].customerPin);\n        if(customerDoc.exists)throw new Error('ग्राहक '+phone+' का PIN Cloud में नहीं मिला। गलत PIN से Sync रोक दिया गया है; Order फोन में सुरक्षित है।');\n        return String(item.customerPin||'');
       });
     }).then(function(correctPin){
       if(!/^\d{6}$/.test(correctPin))throw new Error('ग्राहक '+phone+' का सही PIN नहीं मिला। Order फोन में Pending सुरक्षित है।');
