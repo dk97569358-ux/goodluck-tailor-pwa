@@ -617,7 +617,29 @@ function syncPendingOfflineRecords(){
     });
   });},Promise.resolve([])).then(function(done){if(done.length)showMeasurements();return done;});
 }
-window.addEventListener('online',function(){if(loggedRole==='owner')syncPendingOfflineRecords().then(function(){loadCloudMeasurements();}).catch(function(err){console.warn('Offline sync pending:',err);});});
+window.addEventListener('online',function(){
+  if(loggedRole!=='owner')return;
+  if(!auth||!auth.currentUser){
+    var savedEmail=loggedOwnerEmail||localStorage.getItem('goodluckOwnerOfflineSession')||'';
+    loggedRole='';
+    document.getElementById('dashboard').style.display='none';
+    document.getElementById('loginPanel').style.display='none';
+    document.getElementById('customerLoginPanel').style.display='none';
+    document.getElementById('masterLoginPanel').style.display='block';
+    document.getElementById('masterEmail').value=savedEmail;
+    var loginError=document.getElementById('masterLoginError');
+    loginError.innerText='Internet वापस आ गया है। अपने Pending Orders को Firebase में Sync करने के लिए Master Password डालकर फिर Login करें। आपका Offline Data इस फोन में सुरक्षित है।';
+    loginError.style.display='block';
+    return;
+  }
+  syncPendingOfflineRecords().then(function(done){
+    if(done.length)showErr(done.length+' Offline Orders सफलतापूर्वक Sync हो गए।');
+    return loadCloudMeasurements();
+  }).catch(function(err){
+    console.warn('Offline sync pending:',err);
+    showErr('Sync नहीं हुआ: '+(err&&err.message?err.message:'कृपया दोबारा Master Login करें।'));
+  });
+});
 
 function saveMeasurement(){
   var saveButton=document.getElementById('measurementSaveBtn');if(saveButton){saveButton.disabled=true;saveButton.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> सभी कस्टमर सेव हो रहे हैं...';}
