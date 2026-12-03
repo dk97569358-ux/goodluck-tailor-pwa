@@ -1,0 +1,7 @@
+{
+  "name":"Goodluck Tailor","short_name":"Goodluck Tailor",
+  "description":"Goodluck Tailor customer orders and measurements",
+  "start_url":"./","scope":"./","display":"standalone","orientation":"portrait-primary",
+  "background_color":"#ffffff","theme_color":"#570b27",
+  "icons":[{"src":"./icons/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}
