@@ -431,38 +431,45 @@ function clearCustomerPinLookup(){
   if(status)status.innerText='मोबाइल नंबर पूरा डालने के बाद बाहर टैप करें; पुराने ग्राहक का PIN खोजा जाएगा।';
 }
 function lookupCustomerPin(){
-  if(loggedRole!=='owner'||!auth.currentUser)return;
+  if(loggedRole!=='owner')return;
   var phone=document.getElementById('customerPhone').value.replace(/\D/g,'').slice(-10);
   var pinBox=document.getElementById('customerNewPin');
   var status=document.getElementById('customerPinLookupStatus');
   if(phone.length!==10){if(status)status.innerText='कृपया 10 अंकों का मोबाइल नंबर डालें।';return;}
+  // First use a previously synced customer record stored on this device.
+  var local=getData().filter(function(x){return String(x.phone||'').replace(/\D/g,'').slice(-10)===phone&&/^\d{6}$/.test(String(x.customerPin||''))&&!x.syncStatus;});
+  local.sort(function(a,b){return Number(b.id||0)-Number(a.id||0);});
+  if(local.length){
+    pinBox.value=String(local[0].customerPin);
+    if(status)status.innerText='इस फोन में सेव पुराने ग्राहक का सही PIN भर दिया गया है।';
+    return;
+  }
+  if(!navigator.onLine||!auth||!auth.currentUser){
+    if(status)status.innerText='इस ग्राहक का PIN इस फोन में सेव नहीं है। Internet आने पर सही PIN अपने-आप खोजा जाएगा।';
+    return;
+  }
   if(status)status.innerText='पुराना PIN खोजा जा रहा है...';
   var customerRef=db.collection('customers').doc(phone);
   customerRef.get().then(function(customerDoc){
     var parentData=customerDoc.exists?customerDoc.data():{};
     if(parentData&&/^\d{6}$/.test(String(parentData.customerPin||''))){
       pinBox.value=String(parentData.customerPin);
-      if(status)status.innerText='पुराना ग्राहक मिला। उसका सेव किया हुआ PIN अपने-आप भर दिया गया है।';
+      if(status)status.innerText='पुराना ग्राहक मिला। उसका सेव PIN भर दिया गया है।';
       return;
     }
     return customerRef.collection('measurements').get().then(function(snap){
-      var records=[];
-      snap.forEach(function(doc){var data=doc.data();if(data&&/^\d{6}$/.test(String(data.customerPin||'')))records.push(data);});
+      var records=[];snap.forEach(function(doc){var data=doc.data();if(data&&/^\d{6}$/.test(String(data.customerPin||'')))records.push(data);});
       records.sort(function(a,b){return Number(b.id||0)-Number(a.id||0);});
       if(records.length){
         pinBox.value=String(records[0].customerPin);
-        customerRef.set({customerPin:pinBox.value},{merge:true});
-        if(status)status.innerText='पुराना ग्राहक मिला। उसका सेव किया हुआ PIN अपने-आप भर दिया गया है।';
+        if(status)status.innerText='पुराना ग्राहक मिला। उसका सेव PIN भर दिया गया है।';
       }else{
         pinBox.value='';
-        if(status)status.innerText='इस नंबर का PIN नहीं मिला। कृपया नया PIN सेट करें।';
+        if(status)status.innerText='इस नंबर का PIN नहीं मिला। नया PIN सेट करें।';
       }
     });
-  }).catch(function(err){
-    if(status)status.innerText='PIN खोजने में समस्या: '+err.message;
-  });
+  }).catch(function(err){if(status)status.innerText='PIN खोजने में समस्या: '+err.message;});
 }
-
 function createOrVerifyCustomer(email,pin){
   return customerCreatorAuth.createUserWithEmailAndPassword(email,pin).then(function(cred){return cred.user.uid;}).catch(function(err){
     if(err.code==='auth/email-already-in-use'){
@@ -605,15 +612,35 @@ function syncPendingOfflineRecords(){
   if(loggedRole!=='owner'||!auth.currentUser||!navigator.onLine)return Promise.resolve([]);
   var pending=getData().filter(function(x){return x.syncStatus==='pending';});
   return pending.reduce(function(chain,item){return chain.then(function(done){
-    var phone=String(item.phone||'').replace(/\D/g,'').slice(-10),pin=String(item.customerPin||'');
-    if(phone.length!==10||!/^\d{6}$/.test(pin))throw new Error('Offline order '+(item.orderNo||item.id)+' में मोबाइल/PIN सही नहीं है।');
-    var email=phone+'@customer.goodlucktailor.in';
-    return createOrVerifyCustomer(email,pin).then(function(uid){
-      var cloud={};Object.keys(item).forEach(function(k){if(k!=='syncStatus')cloud[k]=item[k];});
-      return db.collection('customers').doc(phone).set({name:item.name,phone:phone,uid:uid,customerPin:pin,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true})
-        .then(function(){return db.collection('customers').doc(phone).collection('measurements').doc(String(item.id)).set(cloud,{merge:true});})
-        .then(function(){return publishOrderStatus(item);})
-        .then(function(){item.syncStatus='synced';item.syncedAt=new Date().toLocaleString('en-IN');var all=getData().map(function(x){return String(x.id)===String(item.id)?item:x;});localStorage.setItem('goodluckMeasurements',JSON.stringify(all));done.push(item);return done;});
+    var phone=String(item.phone||'').replace(/\D/g,'').slice(-10);
+    if(phone.length!==10)throw new Error('Offline order '+(item.orderNo||item.id)+' में मोबाइल नंबर सही नहीं है।');
+    var customerRef=db.collection('customers').doc(phone);
+    // Resolve the authoritative PIN from cloud before attempting customer authentication.
+    return customerRef.get().then(function(customerDoc){
+      var cloudData=customerDoc.exists?customerDoc.data():{};
+      var knownPin=String(cloudData.customerPin||'');
+      if(/^\d{6}$/.test(knownPin))return knownPin;
+      return customerRef.collection('measurements').get().then(function(snap){
+        var records=[];snap.forEach(function(doc){var d=doc.data();if(d&&/^\d{6}$/.test(String(d.customerPin||'')))records.push(d);});
+        records.sort(function(a,b){return Number(b.id||0)-Number(a.id||0);});
+        return records.length?String(records[0].customerPin):String(item.customerPin||'');
+      });
+    }).then(function(correctPin){
+      if(!/^\d{6}$/.test(correctPin))throw new Error('ग्राहक '+phone+' का सही PIN नहीं मिला। Order फोन में Pending सुरक्षित है।');
+      // Replace any PIN typed offline with the known existing customer PIN.
+      item.customerPin=correctPin;
+      var email=phone+'@customer.goodlucktailor.in';
+      return createOrVerifyCustomer(email,correctPin).then(function(uid){
+        var cloud={};Object.keys(item).forEach(function(k){if(k!=='syncStatus')cloud[k]=item[k];});
+        return customerRef.set({name:item.name,phone:phone,uid:uid,customerPin:correctPin,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true})
+          .then(function(){return customerRef.collection('measurements').doc(String(item.id)).set(cloud,{merge:true});})
+          .then(function(){return publishOrderStatus(item);})
+          .then(function(){
+            item.syncStatus='synced';item.syncedAt=new Date().toLocaleString('en-IN');
+            var all=getData().map(function(x){return String(x.id)===String(item.id)?item:x;});
+            localStorage.setItem('goodluckMeasurements',JSON.stringify(all));done.push(item);return done;
+          });
+      });
     });
   });},Promise.resolve([])).then(function(done){if(done.length)showMeasurements();return done;});
 }
