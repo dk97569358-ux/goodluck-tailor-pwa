@@ -237,7 +237,7 @@ function doLogin(role){
       document.getElementById('ownerCustomerSearchBox').style.display='block';
       document.getElementById('customerNameSelectWrap').style.display='none';
       document.getElementById('sessionText').innerText='Tailor Master session active: '+loggedOwnerEmail;
-      syncPendingOfflineRecords().then(function(){loadCloudMeasurements();}).catch(function(err){console.warn('Offline sync pending:',err);loadCloudMeasurements();});
+      syncPendingOfflineRecords().then(function(){loadCloudMeasurements();}).catch(function(err){console.warn('Offline sync pending; local records kept:',err);showErr('कुछ Offline Orders अभी Sync नहीं हुए। वे इस फोन में सुरक्षित हैं; Internet और Master Login के बाद फिर Sync होंगे।');});
     });
   }else{
     var phone=document.getElementById('customerLoginPhone').value.replace(/\D/g,'').slice(-10);
